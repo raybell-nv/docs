@@ -6,12 +6,12 @@ Reviewed 2026-12-16 against RAPIDS 26.12. Integrations have their own releases. 
 
 CUDA requires a supported NVIDIA GPU. On macOS with Apple silicon, use the CPU options below, choose a native Apple framework, or run CUDA remotely. Counterparts solve similar problems and may have different APIs.
 
-For small inputs such as Advent of Code puzzles, check the answer on CPU first. Verify that counts and products fit in fixed-width integers before replacing Python integers. GPU startup and transfers can dominate a single run. Batch independent cases and check for CPU fallback before timing.
+Benchmark with representative data and check for CPU fallback. For small workloads, GPU initialization and data transfers can take longer than the computation itself.
 
 ## DataFrames and SQL
 
 - [cuDF](https://docs.nvidia.com/cudf/latest/cudf/): Read tables, split strings, join rows, group, sort and compute rolling aggregates with the direct `cudf` API. Use pandas for similar operations on CPU.
-- [pandas with cudf.pandas](https://docs.nvidia.com/cudf/latest/cudf_pandas/): Run `python -m cudf.pandas solve.py` to accelerate existing pandas code. Unsupported operations run in pandas on CPU.
+- [pandas with cudf.pandas](https://docs.nvidia.com/cudf/latest/cudf_pandas/): Run `python -m cudf.pandas script.py` to accelerate existing pandas code. Unsupported operations run in pandas on CPU.
 - [Polars GPU engine (cudf-polars)](https://docs.pola.rs/user-guide/gpu-support/): Run a Polars LazyFrame with `q.collect(engine="gpu")`. Unsupported plans can run entirely on CPU. Use `q.collect(engine=pl.GPUEngine(raise_on_fail=True))` to catch fallback. On a Mac, use regular Polars with `q.collect()`.
 - [Multi-GPU Polars](https://docs.nvidia.com/cudf/latest/cudf_polars/): Use the cuDF engines for Ray or Dask to partition larger lazy queries across GPUs. Match cudf-polars to both Polars and CUDA.
 - [DuckDB with Sirius](https://duckdb.org/docs/2.0/core_extensions/sirius): On supported Linux systems with DuckDB 2.0.1+, run `INSTALL sirius;` then `LOAD sirius;` to accelerate analytical SQL. Inspect `SELECT * FROM sirius_status();` for backend availability. Unsupported queries can still run on CPU. Use plain DuckDB on a Mac.
@@ -19,7 +19,7 @@ For small inputs such as Advent of Code puzzles, check the answer on CPU first. 
 
 ## Graphs, grids and spatial data
 
-- [cuGraph](https://docs.nvidia.com/cugraph/latest/): Use `cugraph.bfs` for unweighted maze distances or directed reachability, `cugraph.sssp` for weighted paths with nonnegative costs, and connected components for undirected regions. CPU options include NetworkX and `scipy.sparse.csgraph`.
+- [cuGraph](https://docs.nvidia.com/cugraph/latest/): Find connected components and shortest paths. Use `cugraph.bfs` for unweighted graphs and `cugraph.sssp` for weighted graphs with nonnegative edge weights. CPU options include NetworkX and `scipy.sparse.csgraph`.
 - [cuGraph-GNN](https://github.com/rapidsai/cugraph-gnn): Use cuGraph-PyG (`cugraph-pyg`) for loading graphs and sampling neighbors with PyTorch Geometric (PyG). Use PyG's native loaders on CPU.
 - [WholeGraph](https://docs.nvidia.com/cugraph/latest/wholegraph/): Store graph features and embeddings across GPUs using `pylibwholegraph` or `libwholegraph`. For small graphs, use PyTorch tensors on CPU.
 - [cuCIM](https://docs.nvidia.com/cucim/latest/): Read multidimensional images and use `cucim.skimage` for filters, morphology and labeling connected regions in grids. CPU counterparts include scikit-image and SciPy ndimage.
@@ -29,7 +29,7 @@ For small inputs such as Advent of Code puzzles, check the answer on CPU first. 
 ## Machine learning and vector search
 
 - [cuML](https://docs.nvidia.com/cuml/latest/): Use native GPU estimators for regression, classification, clustering and dimensionality reduction. Compare with scikit-learn, umap-learn and hdbscan on CPU.
-- [scikit-learn, UMAP and HDBSCAN with cuml.accel](https://docs.nvidia.com/cuml/latest/cuml-accel/): Run `python -m cuml.accel solve.py` to accelerate supported estimators. The original libraries handle unsupported cases on CPU.
+- [scikit-learn, UMAP and HDBSCAN with cuml.accel](https://docs.nvidia.com/cuml/latest/cuml-accel/): Run `python -m cuml.accel script.py` to accelerate supported estimators. The original libraries handle unsupported cases on CPU.
 - [cuVS](https://docs.nvidia.com/cuvs/): Build exact or approximate nearest-neighbor indexes, cluster vectors and compute distances. Use scikit-learn NearestNeighbors, SciPy cKDTree or Faiss CPU for comparable searches.
 - [nvForest](https://docs.nvidia.com/nvforest/latest/): Run inference on trained trees and ensembles on GPU or CPU. Use this for older cuML Forest Inference Library (FIL) workflows. The original XGBoost, LightGBM or scikit-learn model can also predict on CPU.
 - [GPUTreeShap](https://github.com/rapidsai/gputreeshap): Compute feature contributions and interactions for tree models in C++. Use SHAP TreeExplainer on CPU.
