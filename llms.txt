@@ -1,44 +1,54 @@
 # NVIDIA CUDA-X for Data Science
 
-> Choose a GPU library by task or familiar CPU API. This guide covers the NVIDIA CUDA-X data science libraries (formerly RAPIDS), their building blocks, and selected projects that use them.
+> Choose a GPU library by task or familiar CPU API. This guide covers the NVIDIA CUDA-X data science libraries (formerly RAPIDS), their building blocks, and selected projects that use them. It also lists retired packages that you shouldn't use in new code.
 
-Reviewed 2026-12-16 against RAPIDS 26.12. Integrations have their own releases. Check the installed version before generating code. NVIDIA's `latest` API pages can include unreleased changes.
+Reviewed 2026-12-16 against RAPIDS 26.12. Nightly builds are 27.02. Integrations have their own releases. Check the installed version before generating code, for example `python -c "import cudf; print(cudf.__version__)"`. NVIDIA's `latest` API pages can include unreleased changes.
 
 CUDA requires a supported NVIDIA GPU. On macOS with Apple silicon, use the CPU options below, choose a native Apple framework, or run CUDA remotely. Counterparts solve similar problems and may have different APIs.
 
-Benchmark with representative data and check for CPU fallback. For small workloads, GPU initialization and data transfers can take longer than the computation itself.
+Benchmark with representative data and check for CPU fallback. For small workloads, GPU initialization and data transfers can take longer than the computation itself. Inputs of a few megabytes or less, such as puzzle inputs, usually run faster on CPU. Use a GPU when the work grows to millions of rows, grid cells, graph edges or search states, or when you repeat one operation over many independent cases.
+
+## Writing correct GPU code
+
+- Keep data on the GPU between steps. Don't loop over cuDF or CuPy elements in Python. cuDF raises `TypeError` on iteration, and each CuPy scalar read copies data to the host and waits for the GPU. Use vectorized operations or a kernel, then copy the final result with `.to_pandas()`, `.to_numpy()`, `cupy.asnumpy()` or `.item()`.
+- Choose integer types deliberately. GPU arrays and columns use fixed-width types such as `int32` and `int64`, which overflow silently. Python integers don't overflow. Use `int64` or `uint64` for large counts, sums and products, and use Python integers or `decimal` on CPU for values that may exceed 64 bits.
+- Use integer arithmetic for exact answers. Floating-point sums on a GPU can change in the last digits between runs because the reduction order varies. Linear algebra solvers such as `cupy.linalg.solve` return floats, so check that rounded results satisfy the original integer equations. For exact integer solutions, use an integer program in cuOpt or exact arithmetic on CPU.
+- Sort explicitly before reading the first, last or top rows. Joins, group-bys and parallel reductions don't guarantee the row order of their results. In `cudf.pandas` mode, results follow pandas ordering. See [cuDF differences from pandas](https://docs.nvidia.com/cudf/latest/cudf/pandas-comparison/) for ordering, iteration, null and floating-point behavior.
+- Synchronize before you time GPU work. CUDA calls return before the work finishes. Call `cupy.cuda.Device().synchronize()` or copy the result to the host before stopping the timer, and run the code once to warm up before measuring.
+- Check fallback before reporting a speedup. Use `python -m cudf.pandas --profile script.py`, `python -m cuml.accel --profile script.py` or `pl.GPUEngine(raise_on_fail=True)` for Polars to find operations that ran on CPU.
 
 ## DataFrames and SQL
 
-- [cuDF](https://docs.nvidia.com/cudf/latest/cudf/): Read tables, split strings, join rows, group, sort and compute rolling aggregates with the direct `cudf` API. Use pandas for similar operations on CPU.
-- [pandas with cudf.pandas](https://docs.nvidia.com/cudf/latest/cudf_pandas/): Run `python -m cudf.pandas script.py` to accelerate existing pandas code. Unsupported operations run in pandas on CPU.
-- [Polars GPU engine (cudf-polars)](https://docs.pola.rs/user-guide/gpu-support/): Run a Polars LazyFrame with `q.collect(engine="gpu")`. Unsupported plans can run entirely on CPU. Use `q.collect(engine=pl.GPUEngine(raise_on_fail=True))` to catch fallback. On a Mac, use regular Polars with `q.collect()`.
+- [cuDF](https://docs.nvidia.com/cudf/latest/cudf/): Read tables, parse text with `.str.split()`, `.str.extract()` and `.str.findall()`, join rows, group, sort, explode lists and compute rolling aggregates with the direct `cudf` API. Use pandas for similar operations on CPU.
+- [pandas with cudf.pandas](https://docs.nvidia.com/cudf/latest/cudf_pandas/): Run `python -m cudf.pandas script.py` or call `%load_ext cudf.pandas` in Jupyter before importing pandas. Unsupported operations run in pandas on CPU.
+- [Polars GPU engine (cudf-polars)](https://docs.pola.rs/user-guide/gpu-support/): Run a Polars LazyFrame with `q.collect(engine="gpu")`. Unsupported plans can run entirely on CPU. Use `q.collect(engine=pl.GPUEngine(raise_on_fail=True))` to catch fallback. Eager DataFrame operations run on CPU. Install with `pip install polars[gpu]` for CUDA 12 or `pip install polars cudf-polars-cu13` for CUDA 13. On a Mac, use regular Polars with `q.collect()`.
 - [Multi-GPU Polars](https://docs.nvidia.com/cudf/latest/cudf_polars/): Use the cuDF engines for Ray or Dask to partition larger lazy queries across GPUs. Match cudf-polars to both Polars and CUDA.
-- [DuckDB with Sirius](https://duckdb.org/docs/2.0/core_extensions/sirius): On supported Linux systems with DuckDB 2.0.1+, run `INSTALL sirius;` then `LOAD sirius;` to accelerate analytical SQL. Inspect `SELECT * FROM sirius_status();` for backend availability. Unsupported queries can still run on CPU. Use plain DuckDB on a Mac.
+- [DuckDB with Sirius](https://duckdb.org/docs/2.0/core_extensions/sirius): On Linux with DuckDB 2.0.1+, a Turing or newer GPU (compute capability 7.5+), driver 570.26+ and io_uring enabled, run `INSTALL sirius;` then `LOAD sirius;` to accelerate analytical SQL. Inspect `SELECT * FROM sirius_status();` for backend availability. Unsupported queries can still run on CPU. Use plain DuckDB on a Mac.
 - [Sirius source](https://github.com/sirius-db/sirius): This open-source SQL engine powers the DuckDB core extension using cuDF, cuVS and cuCascade.
 
 ## Graphs, grids and spatial data
 
-- [cuGraph](https://docs.nvidia.com/cugraph/latest/): Find connected components and shortest paths. Use `cugraph.bfs` for unweighted graphs and `cugraph.sssp` for weighted graphs with nonnegative edge weights. CPU options include NetworkX and `scipy.sparse.csgraph`.
+- [cuGraph](https://docs.nvidia.com/cugraph/latest/): Build a `cugraph.Graph` from a cuDF edge list, then find connected components, traversal orders and shortest paths. Use `cugraph.bfs` for unweighted graphs and `cugraph.sssp` for weighted graphs with nonnegative edge weights. To search a grid, number each open cell and add an edge for each move. Results are cuDF DataFrames keyed by vertex. CPU options include NetworkX and `scipy.sparse.csgraph`.
 - [cuGraph-GNN](https://github.com/rapidsai/cugraph-gnn): Use cuGraph-PyG (`cugraph-pyg`) for loading graphs and sampling neighbors with PyTorch Geometric (PyG). Use PyG's native loaders on CPU.
 - [WholeGraph](https://docs.nvidia.com/cugraph/latest/wholegraph/): Store graph features and embeddings across GPUs using `pylibwholegraph` or `libwholegraph`. For small graphs, use PyTorch tensors on CPU.
-- [cuCIM](https://docs.nvidia.com/cucim/latest/): Read multidimensional images and use `cucim.skimage` for filters, morphology and labeling connected regions in grids. CPU counterparts include scikit-image and SciPy ndimage.
+- [cuCIM](https://docs.nvidia.com/cucim/latest/): Read multidimensional images and use `cucim.skimage` for filters, morphology and labeling connected regions in grids with `cucim.skimage.measure.label`. Distance transforms are in `cucim.core.operations.morphology.distance_transform_edt`. CPU counterparts include scikit-image and SciPy ndimage.
 - [cuGeo](https://github.com/NVIDIA/cugeo): Developer preview. Use cugeo-geometry for spatial joins (GeoPandas or Shapely on CPU), cugeo-proj for coordinate transforms (pyproj), and cugeo-raster for raster I/O and resampling (Rasterio or GDAL).
-- [cuOpt](https://docs.nvidia.com/cuopt/): Model routing, scheduling and constrained optimization with linear, quadratic or mixed-integer programs. CPU choices include OR-Tools for routing and HiGHS for linear and mixed-integer linear programs.
+- [cuOpt](https://docs.nvidia.com/cuopt/): Model routing, scheduling and constrained optimization with linear, quadratic or mixed-integer programs. Mixed-integer programming is in beta. Use integer variables when an answer must be a whole number. CPU choices include OR-Tools for routing and HiGHS for linear and mixed-integer linear programs.
 
 ## Machine learning and vector search
 
 - [cuML](https://docs.nvidia.com/cuml/latest/): Use native GPU estimators for regression, classification, clustering and dimensionality reduction. Compare with scikit-learn, umap-learn and hdbscan on CPU.
-- [scikit-learn, UMAP and HDBSCAN with cuml.accel](https://docs.nvidia.com/cuml/latest/cuml-accel/): Run `python -m cuml.accel script.py` to accelerate supported estimators. The original libraries handle unsupported cases on CPU.
-- [cuVS](https://docs.nvidia.com/cuvs/): Build exact or approximate nearest-neighbor indexes, cluster vectors and compute distances. Use scikit-learn NearestNeighbors, SciPy cKDTree or Faiss CPU for comparable searches.
+- [scikit-learn, UMAP and HDBSCAN with cuml.accel](https://docs.nvidia.com/cuml/latest/cuml-accel/): Run `python -m cuml.accel script.py` or call `%load_ext cuml.accel` in Jupyter to accelerate supported estimators. The original libraries handle unsupported cases on CPU. This replaces the retired `cuml-cpu` package.
+- [cuVS](https://docs.nvidia.com/cuvs/): Build exact or approximate nearest-neighbor indexes, cluster vectors and compute pairwise distances. Use brute-force search when results must be exact. Use scikit-learn NearestNeighbors, SciPy cKDTree or Faiss CPU for comparable searches.
 - [nvForest](https://docs.nvidia.com/nvforest/latest/): Run inference on trained trees and ensembles on GPU or CPU. Use this for older cuML Forest Inference Library (FIL) workflows. The original XGBoost, LightGBM or scikit-learn model can also predict on CPU.
 - [GPUTreeShap](https://github.com/rapidsai/gputreeshap): Compute feature contributions and interactions for tree models in C++. Use SHAP TreeExplainer on CPU.
 
 ## Arrays, signals and custom kernels
 
-- [CuPy](https://docs.cupy.dev/en/stable/): Use `cupy` for NumPy-style array operations, masks, scans and FFTs. Use `cupyx.scipy` for sparse matrices, convolutions and signal processing. NumPy and SciPy provide the corresponding CPU operations.
-- [NVIDIA cuPyNumeric](https://docs.nvidia.com/cupynumeric/latest/): Distribute NumPy-style array computations across devices and nodes with Legate. Use NumPy locally or Dask Array for partitioned CPU arrays.
-- [Numba-CUDA](https://nvidia.github.io/numba-cuda/): Write custom parallel kernels with `@cuda.jit` for updates such as cellular automata. For CPU execution, rewrite the loop with Numba `@njit` or use NumPy.
+- [CuPy](https://docs.cupy.dev/en/stable/): Use `cupy` for NumPy-style array operations, masks, scans, sorts, `unique`, `bincount` and FFTs. Use `cupyx.scipy` for sparse matrices, convolutions, signal processing and `cupyx.scipy.ndimage.label` for connected regions. Use `cupy.ElementwiseKernel` or `cupy.RawKernel` for custom CUDA code. NumPy and SciPy provide the corresponding CPU operations.
+- [nvmath-python](https://docs.nvidia.com/cuda/nvmath-python/latest/): Call CUDA math libraries such as cuBLAS, cuFFT and cuSPARSE from Python with CuPy, NumPy or PyTorch arrays. Use NumPy and SciPy on CPU.
+- [Numba-CUDA-MLIR](https://nvidia.github.io/numba-cuda-mlir/): Write custom parallel kernels with `@cuda.jit` for cellular automata, simulations and brute-force searches over independent states. Install `numba-cuda-mlir[cu12]` or `numba-cuda-mlir[cu13]` and import with `from numba_cuda_mlir import cuda`. Kernels written for Numba-CUDA usually only need the import changed. Numba-CUDA (`from numba import cuda`) is in maintenance mode, and RAPIDS 26.12 depends on Numba-CUDA-MLIR. Kernels don't return values: write results to an output array and use `cuda.atomic` operations for shared counters. For CPU execution, rewrite the loop with Numba `@njit` or use NumPy.
+- [CUDA Python](https://nvidia.github.io/cuda-python/): Manage devices, streams, programs and linking from Python with `cuda.core`, or call the CUDA driver and runtime APIs through `cuda.bindings`. CPU code doesn't need an equivalent.
 - [CUDA Core Compute Libraries for Python](https://github.com/NVIDIA/cccl/tree/main/python/cuda_cccl): Use `cuda.compute` for parallel reductions, prefix scans and sorts. Compare with NumPy reductions, `cumsum` and `sort` on CPU.
 
 ## Distributed data processing
@@ -68,8 +78,8 @@ Benchmark with representative data and check for CPU fallback. For small workloa
 
 ## Selected ecosystem integrations
 
-- [XGBoost](https://xgboost.readthedocs.io/en/stable/gpu/): Train boosted trees with `device="cuda"` or use `device="cpu"` with the same library.
-- [Faiss and Apache Lucene with cuVS](https://docs.nvidia.com/cuvs/getting-started/integrations): Accelerate supported vector indexes through `faiss-gpu-cuvs` or `cuvs-lucene`. Both Faiss and Lucene also support CPU indexes.
+- [XGBoost](https://xgboost.readthedocs.io/en/stable/gpu/): Train boosted trees with `device="cuda"` or use `device="cpu"` with the same library. XGBoost's GPU support requires CUDA 12.9 or newer. Starting in 26.10, the `rapids` conda metapackage installs XGBoost from conda-forge.
+- [Faiss and Apache Lucene with cuVS](https://docs.nvidia.com/cuvs/getting-started/integrations): Accelerate supported vector indexes with the `faiss-gpu-cuvs` package for Faiss or the `com.nvidia.cuvs.lucene:cuvs-lucene` Maven artifact for Lucene and Solr. Both Faiss and Lucene also support CPU indexes.
 - [NVIDIA NeMo Curator](https://docs.nvidia.com/nemo/curator/latest/reference/infra/gpu-processing): Use cuDF and RMM in text pipelines for exact and fuzzy deduplication. For small exact matches on CPU, use a Python set or pandas `drop_duplicates`.
 - [rapids-singlecell](https://rapids-singlecell.scverse.org/en/latest/): Accelerate single-cell analysis of AnnData, including preprocessing, neighbor graphs and clustering. Use Scanpy on CPU.
 - [Xarray-Spatial](https://github.com/xarray-contrib/xarray-spatial): Analyze raster grids and compute terrain or proximity measures with CuPy-backed xarray data. Use NumPy-backed arrays on CPU.
@@ -79,23 +89,36 @@ Benchmark with representative data and check for CPU fallback. For small workloa
 ## Native Apple silicon options
 
 - [MLX](https://ml-explore.github.io/mlx/build/html/index.html): Use `mlx.core` for NumPy-like arrays and tensor operations on Apple CPUs and GPUs. Port the relevant computations explicitly.
-- [PyTorch on Metal](https://developer.apple.com/metal/pytorch/): Use the MPS backend for supported tensor operations when `torch.backends.mps.is_available()` is true. Keep a CPU path for unsupported operations.
+- [PyTorch on Metal](https://developer.apple.com/metal/pytorch/): Use the MPS backend, which Apple describes as beta, for supported tensor operations when `torch.backends.mps.is_available()` is true. Keep a CPU path for unsupported operations.
 - [Apple Accelerate](https://developer.apple.com/accelerate/): Use vDSP for signals and FFTs, vImage for images, and BLAS or LAPACK for linear algebra on the Apple CPU.
 
 ## Installation and release compatibility
 
 - [CUDA-X for Data Science overview](https://developer.nvidia.com/topics/ai/data-science/cuda-x-for-data-science): Explore the suite and its open-source ecosystem.
-- [Installation guide](https://docs.nvidia.com/datascience/install/): Generate package commands for your Python, CUDA and installation method.
-- [Platform support](https://docs.nvidia.com/datascience/platform-support/): Check GPU, OS, driver, toolkit and Python compatibility. RAPIDS 26.12 supports Python 3.12 through 3.14.
+- [Installation guide](https://docs.nvidia.com/datascience/install/): Generate package commands for your Python, CUDA and installation method: conda, pip, uv, Docker or WSL2. Pip and uv package names end in the CUDA major version, such as `cudf-cu12` or `cudf-cu13`, and the suffix must match the installed CUDA toolkit.
+- [Platform support](https://docs.nvidia.com/datascience/platform-support/): Check GPU, OS, driver, toolkit and Python compatibility. RAPIDS 26.12 supports Python 3.12 through 3.14 on x86_64 and aarch64 Linux with glibc 2.28 or newer, including Ubuntu 22.04, 24.04 and 26.04 and Rocky Linux 8. CUDA 12.2 to 12.9 needs driver 535 or newer and supports Volta GPUs and later. CUDA 13.0 to 13.4 needs driver 580 or newer and supports Turing GPUs and later. On Windows, use WSL2, which supports one GPU and no GPUDirect Storage.
 - [API documentation by release](https://docs.nvidia.com/datascience/api/): Select a numbered release to match installed packages and identify inactive projects.
-- [PyPI installation](https://docs.nvidia.com/datascience/notices/rsn0068/): Starting in 26.10, pip and uv can install RAPIDS packages from PyPI without NVIDIA's extra package index.
+- [PyPI installation](https://docs.nvidia.com/datascience/notices/rsn0068/): Starting in 26.10, pip and uv can install RAPIDS packages from PyPI without NVIDIA's extra package index. Don't add `--extra-index-url https://pypi.nvidia.com` for these releases.
+- [CuPy and NumPy compatibility](https://docs.nvidia.com/datascience/notices/rsn0061/): Starting in 26.08, RAPIDS requires CuPy 14.0.1 or newer and NumPy 2. CuPy 14 can use CUDA components from PyPI, so only the driver must be installed on the system.
 - [pandas compatibility](https://docs.nvidia.com/datascience/notices/rsn0059/): cuDF requires pandas 3.0 or newer starting in 26.08.
 - [Polars compatibility](https://docs.nvidia.com/datascience/notices/rsn0065/): cudf-polars 26.12 requires Polars 2.0 or newer.
+- [Container images](https://docs.nvidia.com/datascience/notices/rsn0064/): Starting in 26.12, RAPIDS container images include only the newest supported Python version.
 
 ## Retired packages and planned changes
 
+Don't suggest these packages for new code. Use the replacement named in each entry.
+
 - [nx-cugraph](https://docs.nvidia.com/datascience/notices/rsn0066/): NVIDIA's NetworkX backend had its final release in 26.12. Use cuGraph directly for new GPU graph code or NetworkX on CPU.
+- [NVIDIA cuPyNumeric](https://docs.nvidia.com/cupynumeric/latest/): End of life. The final release was 26.06.01. Use CuPy on one GPU, CuPy with Dask or mpi4py across GPUs, nvmath-python, JAX or PyTorch.
 - [cuDF Kafka integrations](https://docs.nvidia.com/datascience/notices/rsn0067/): 26.12 is the planned final release for custreamz, cudf-kafka and libcudf_kafka. Check the notice before using these packages.
+- [rapids-xgboost](https://docs.nvidia.com/datascience/notices/rsn0062/): 26.08 was the final release of RAPIDS-specific XGBoost conda packages. Install `xgboost` from conda-forge or PyPI.
 - [cuxfilter](https://docs.nvidia.com/datascience/notices/rsn0060/): Updates ended with 26.06. Build interactive dashboards with cuDF or pandas and HoloViz tools.
+- [libcumlprims and cumlprims_mg](https://docs.nvidia.com/datascience/notices/rsn0056/): Merged into cuML in 26.02. Install cuML alone.
+- [cuGraph-Service](https://docs.nvidia.com/datascience/notices/rsn0055/): The last release of `cugraph-service-client` and `cugraph-service-server` was 25.10. Call cuGraph directly or run it inside your own service.
+- [pynvjitlink](https://docs.nvidia.com/datascience/notices/rsn0052/): Its final release was 0.7.0, and RAPIDS stopped depending on it in 25.10. Remove `patch_numba_linker()` calls: Numba-CUDA 0.16 and newer enables nvJitLink automatically. For other uses, call the `cuda.core` linker.
+- [UCX-Py](https://docs.nvidia.com/datascience/notices/rsn0050/): The last release was 0.45 in 25.08. Use UCXX.
+- [cuGraph-DGL](https://docs.nvidia.com/datascience/notices/rsn0046/): The last release was 25.06. Use cuGraph-PyG for GPU graph neural networks.
 - [cuSpatial and cuProj](https://docs.nvidia.com/datascience/notices/rsn0045/): The last release of these packages and their C++ libraries (`libcuspatial`, `libcuproj`) was 25.04. Check cuGeo's preview APIs for new GPU work.
+- [cuml-cpu](https://docs.nvidia.com/datascience/notices/rsn0043/): The last release was 25.04. Use `cuml.accel`, or use scikit-learn directly on CPU.
+- [cugraph-ops](https://docs.nvidia.com/datascience/notices/rsn0041/): The last release was 24.12, including `libcugraphops` and `pylibcugraphops`. Graph sampling moved into cuGraph and equivariant primitives moved to [cuEquivariance](https://github.com/NVIDIA/cuEquivariance).
 - [cuSignal](https://docs.cupy.dev/en/stable/reference/scipy_signal.html): Signal processing moved to `cupyx.scipy.signal`. Use `scipy.signal` on CPU.
