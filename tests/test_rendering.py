@@ -18,6 +18,18 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = SimpleNamespace(srcdir=str(ROOT))
 
 
+def test_llms_txt_covers_active_projects() -> None:
+    docs = portal_data._load_data(APP)["docs"]
+    guide = (ROOT / "llms.txt").read_text(encoding="utf-8").casefold()
+    for section in ("apis", "libs"):
+        for project in docs[section].values():
+            if project.get("hidden"):
+                continue
+            # A library can have its own link or be named in its parent project's entry.
+            name = project["name"].casefold()
+            assert f"[{name}](" in guide or f"`{name}`" in guide, project["name"]
+
+
 def test_api_docs() -> None:
     data = portal_data._load_data(APP)
     stable_version = data["releases"]["stable"]["version"]

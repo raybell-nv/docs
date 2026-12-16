@@ -19,6 +19,7 @@ SOURCE_NOTICES = ROOT / "notices"
 REQUIRED_PAGES = [
     "index.html",
     "LICENSE",
+    "llms.txt",
     "SECURITY.md",
     "404.html",
     "api/index.html",

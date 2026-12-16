@@ -45,6 +45,9 @@ only after the portal publish to `docs.nvidia.com` has succeeded.
 
 ## Repository layout
 
+- [`llms.txt`](llms.txt) maps GPU libraries to tasks and CPU alternatives. Sphinx
+  copies it to the portal root. Review it against `_data/docs.yml`, support notices
+  and upstream integration guides when updating the stable release.
 - `sphinx/` contains the Sphinx configuration, templates, and theme overrides.
 - `extensions/` contains custom code extending Sphinx for this site.
 - `ci/` contains code used by automated testing and deployment jobs.
